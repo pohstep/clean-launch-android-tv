@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -51,13 +52,16 @@ fun FolioGlyph(
         fontSize = px.tvSp(),
         lineHeight = (px * 1.15f).tvSp(),
     )
-    val measured = rememberTextMeasurer().measure(
-        text = text,
-        style = style,
-        overflow = TextOverflow.Clip,
-        maxLines = 1,
-        softWrap = false,
-    )
+    val textMeasurer = rememberTextMeasurer()
+    val measured = remember(text, style) {
+        textMeasurer.measure(
+            text = text,
+            style = style,
+            overflow = TextOverflow.Clip,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
     val glyphWidth = measured.size.width.toFloat()
     val glyphHeight = measured.size.height.toFloat()
     FocusText(
@@ -118,14 +122,14 @@ internal object Highlighter {
 @Composable
 fun PencilTick(scheme: SchemeTokens, modifier: Modifier = Modifier) {
     val color = scheme.focus.pencil
-    Canvas(modifier.width(6.tvDp()).fillMaxHeight()) {
+    Canvas(modifier.width(8.tvDp()).fillMaxHeight()) {
         val band = size.height * 0.56f
         val top = (size.height - band) / 2f
         drawRoundRect(
             color = color,
             topLeft = Offset(0f, top),
             size = Size(size.width, band),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f, 3f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f),
         )
     }
 }

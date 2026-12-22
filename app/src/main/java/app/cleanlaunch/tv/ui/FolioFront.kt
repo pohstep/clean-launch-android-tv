@@ -376,21 +376,25 @@ private fun SourceTile(
     val port = "HDMI ${slot.port}"
     val device = if (slot.label.equals(port, true)) "—" else slot.label
     val line = scheme.ink.copy(alpha = FolioPalette.hairlineAlpha(scheme.id))
+    val tileShape = RoundedCornerShape(6.tvDp())
+    val tileFill = if (show) scheme.focus.swipe.copy(alpha = FolioPalette.highlighterAlpha(scheme.id)) else Color.Transparent
     Column(
         Modifier
             .width(150.tvDp())
             .height(92.tvDp())
-            .clip(RoundedCornerShape(6.tvDp()))
-            .border(2.tvDp(), if (show) scheme.focus.pencil else line, RoundedCornerShape(6.tvDp()))
+            .clip(tileShape)
+            .background(tileFill)
+            .border(if (show) 3.tvDp() else 2.tvDp(), if (show) scheme.focus.edge else line, tileShape)
             .tvFocus(requester, {
                 focused = it
                 if (it) model.reportFocus("source", null)
             }, { model.switchSource(slot) }, toLeft = toLeft, toRight = toRight, toUp = toUp)
-            .padding(horizontal = 12.tvDp(), vertical = 8.tvDp()),
+            .padding(horizontal = 4.tvDp(), vertical = 8.tvDp()),
         verticalArrangement = Arrangement.Center,
     ) {
-        FolioGlyph(port, show, scheme, design, 28, design.faces.ui, FontWeight.Bold, stroke = true)
-        FolioGlyph(device, false, scheme, design, 28, design.faces.display, color = scheme.muted)
+        FolioGlyph(port, show, scheme, design, 28, design.faces.ui, FontWeight.Bold, stroke = false)
+        val deviceColor = if (show) (if (scheme.id == "cream") scheme.ink else scheme.focus.text) else scheme.muted
+        FolioGlyph(device, false, scheme, design, 22, design.faces.display, color = deviceColor)
     }
 }
 
@@ -474,18 +478,19 @@ private fun AllAppsColumn(
         Spacer(Modifier.height(8.tvDp()))
         Column {
             for (row in 0 until APP_ROWS) {
-                Row(horizontalArrangement = Arrangement.spacedBy(28.tvDp())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.tvDp())) {
                     for (col in 0 until APP_COLS) {
                         val local = row * APP_COLS + col
                         val app = visible.getOrNull(local)
                         val requester = app?.let { focus[it.id] }
-                        Box(Modifier.width(198.tvDp()).height(78.tvDp())) {
+                        Box(Modifier.width(208.tvDp()).height(78.tvDp())) {
                             if (app != null && requester != null) {
                                 val absolute = window + local
                                 AppNameRow(
-                                    app.label, state, design, scheme, requester, resting, 32,
+                                    app.label, state, design, scheme, requester, resting, 34,
                                     glyph = app.glyph,
                                     hairline = true,
+                                    gutterPx = 14,
                                     onClick = { model.launch(app) },
                                     onLong = { model.longPressApp(app.id) },
                                     toLeft = if (col == 0) left else visible.getOrNull(local - 1)?.let { focus[it.id] },
@@ -525,6 +530,7 @@ private fun AppNameRow(
     px: Int,
     glyph: String? = null,
     hairline: Boolean = false,
+    gutterPx: Int = 26,
     onClick: () -> Unit,
     onLong: () -> Unit,
     toUp: FocusRequester? = null,
@@ -538,10 +544,17 @@ private fun AppNameRow(
 ) {
     var focused by remember { mutableStateOf(false) }
     val show = focused && !resting && !state.dimmed
+    val rowShape = RoundedCornerShape(6.tvDp())
+    val plateFill = if (show) scheme.focus.swipe.copy(alpha = FolioPalette.highlighterAlpha(scheme.id)) else Color.Transparent
+    val tickPx = 8
+    val gapPx = (gutterPx - tickPx).coerceAtLeast(0)
     Column(
         Modifier
             .fillMaxWidth()
             .height(78.tvDp())
+            .clip(rowShape)
+            .background(plateFill)
+            .then(if (show) Modifier.border(3.tvDp(), scheme.focus.edge, rowShape) else Modifier)
             .tvFocus(
                 requester,
                 {
@@ -574,8 +587,8 @@ private fun AppNameRow(
             Box(Modifier.fillMaxWidth().height(2.tvDp()).background(scheme.ink.copy(alpha = FolioPalette.hairlineAlpha(scheme.id))))
         }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            if (show) PencilTick(scheme, Modifier.height(48.tvDp())) else Spacer(Modifier.width(6.tvDp()))
-            Spacer(Modifier.width(20.tvDp()))
+            if (show) PencilTick(scheme, Modifier.height(48.tvDp())) else Spacer(Modifier.width(tickPx.tvDp()))
+            if (gapPx > 0) Spacer(Modifier.width(gapPx.tvDp()))
             if (glyph == "x") {
                 val ink = if (show && scheme.id != "cream" && scheme.focus.text != Color.Unspecified) {
                     scheme.focus.text
@@ -584,7 +597,7 @@ private fun AppNameRow(
                 }
                 XGlyph(ink, Modifier.size(px.tvDp()))
             } else {
-                FolioGlyph(label, show, scheme, design, px, design.faces.display, stroke = true, modifier = Modifier.weight(1f))
+                FolioGlyph(label, show, scheme, design, px, design.faces.display, stroke = false, modifier = Modifier.weight(1f))
             }
         }
     }

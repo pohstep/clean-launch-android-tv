@@ -244,11 +244,34 @@ object DesignKit {
 
     private fun assetFont(context: Context, path: String): File? {
         return try {
-            val bytes = context.assets.open(path).use { it.readBytes() }
             val cache = File(context.filesDir, "font-cache/$path")
-            if (!cache.exists() || cache.length() != bytes.size.toLong()) {
-                cache.parentFile?.mkdirs()
-                cache.writeBytes(bytes)
+            val assetLength = runCatching {
+                context.assets.openFd(path).use { it.length }
+            }.getOrNull()?.takeIf { it > 0L }
+            if (assetLength != null && cache.exists() && cache.length() == assetLength) {
+                return cache
+            }
+            if (assetLength == null && cache.exists() && cache.length() > 0L) {
+                val expected = context.assets.open(path).use { input ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                    }
+                    total
+                }
+                if (cache.length() == expected) return cache
+            }
+            cache.parentFile?.mkdirs()
+            val temp = File(cache.parentFile, "${cache.name}.tmp")
+            context.assets.open(path).use { input ->
+                temp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (!temp.renameTo(cache)) {
+                temp.copyTo(cache, overwrite = true)
+                temp.delete()
             }
             cache
         } catch (error: Throwable) {
@@ -417,13 +440,13 @@ object DesignKit {
     private fun fallback(): Design {
         val focus = FocusTokens(
             style = "highlighter",
-            swipe = Color(0xFFF4CF86),
+            swipe = Color(0xFFE6B23E),
             swipeOpacity = 1f,
-            pencil = Color(0xFF5F574B),
+            pencil = Color(0xFF6B5220),
             pencilPx = 8,
-            edge = Color(0xFF5F574B),
-            edgePx = 8,
-            glow = Color(0xFFF4CF86),
+            edge = Color(0xFF6B5220),
+            edgePx = 3,
+            glow = Color(0xFFE6B23E),
             glowOpacity = 0f,
             nameScale = 1.19f,
             text = Color(0xFF1C1A17),

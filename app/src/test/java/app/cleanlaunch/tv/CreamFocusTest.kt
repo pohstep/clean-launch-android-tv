@@ -5,10 +5,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/**
- * Cream focus is a pale apricot swipe, an 8px pencil line, and larger high-contrast
- * type. Night and Harbour stay on the glow. The numbers come from tokens.json.
- */
 class CreamFocusTest {
     @Test
     fun creamFocusMeetsContrastAndIsNotABlock() {
@@ -23,16 +19,22 @@ class CreamFocusTest {
         assertEquals("The Late Edition", field(harbour, "masthead"))
         assertEquals("page dims", field(evening, "idle"))
         assertEquals(8, number(evening, "pencilPx").toInt())
+        assertEquals(8, number(night, "pencilPx").toInt())
+        assertEquals(8, number(harbour, "pencilPx").toInt())
+        assertEquals(3, number(evening, "edgePx").toInt())
+        assertEquals(3, number(night, "edgePx").toInt())
+        assertEquals(3, number(harbour, "edgePx").toInt())
         assertEquals(1.19f, number(evening, "nameScale"), 0.001f)
         assertEquals(1.19f, number(night, "nameScale"), 0.001f)
         assertEquals(1.19f, number(harbour, "nameScale"), 0.001f)
         assertEquals(1f, number(evening, "swipeOpacity"))
         assertEquals(0f, number(evening, "glowOpacity"))
-        assertTrue(number(night, "glowOpacity") > 0f)
-        assertTrue(number(harbour, "glowOpacity") > 0f)
+        assertEquals(0.26f, number(night, "glowOpacity"), 0.001f)
+        assertEquals(0.26f, number(harbour, "glowOpacity"), 0.001f)
 
         val paper = field(evening, "background")
         val swipe = field(evening, "swipe")
+        val edge = field(evening, "edge")
         val pencil = field(evening, "pencil")
         val text = field(evening, "text")
         val opacity = number(evening, "swipeOpacity")
@@ -40,10 +42,16 @@ class CreamFocusTest {
         val onSwipe = contrast(text, composite)
         val onPaper = contrast(text, paper)
         val pencilOnPaper = contrast(pencil, paper)
+        val edgeOnPaper = contrast(edge, paper)
+
+        assertEquals("#e6b23e", swipe.lowercase())
+        assertEquals("#6b5220", edge.lowercase())
+        assertEquals("#ffc46e", field(night, "edge").lowercase())
+        assertEquals("#86d9a8", field(harbour, "edge").lowercase())
 
         assertTrue(
-            "focused text on the apricot swipe was ${"%.2f".format(onSwipe)}:1, want about 11:1 (composite $composite)",
-            onSwipe in 10.5f..12.5f,
+            "focused text on the focus plate was ${"%.2f".format(onSwipe)}:1 (composite $composite)",
+            onSwipe in 8.8f..9.1f,
         )
         assertTrue(
             "focused text on the paper was ${"%.2f".format(onPaper)}:1",
@@ -52,6 +60,10 @@ class CreamFocusTest {
         assertTrue(
             "pencil on the paper was ${"%.2f".format(pencilOnPaper)}:1, need at least 6:1",
             pencilOnPaper >= 6f,
+        )
+        assertTrue(
+            "edge on the paper was ${"%.2f".format(edgeOnPaper)}:1, need at least 6:1",
+            edgeOnPaper >= 6f,
         )
     }
 

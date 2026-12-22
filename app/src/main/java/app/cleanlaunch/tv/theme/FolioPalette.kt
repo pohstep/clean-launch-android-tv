@@ -53,7 +53,7 @@ object FolioPalette {
 
     fun highlighterAlpha(schemeId: String): Float = if (schemeId == "cream") 1f else 0.26f
 
-    fun hairlineAlpha(schemeId: String): Float = if (schemeId == "cream") 0.22f else 0.20f
+    fun hairlineAlpha(schemeId: String): Float = 0.36f
 
     /** Resting ink and paper, used by the contrast check. */
     fun resting(schemeId: String): Pair<Int, Int> = when (schemeId) {

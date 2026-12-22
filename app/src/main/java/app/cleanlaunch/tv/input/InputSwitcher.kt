@@ -7,6 +7,8 @@ import android.media.tv.TvContract
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
 import android.util.Log
+import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
 
 data class SourceSlot(
     val id: String,
@@ -97,11 +99,12 @@ class InputSwitcher(private val context: Context) {
     private fun tunedInputIds(): Set<String> {
         val tv = manager ?: return emptySet()
         return try {
-            val method = tv.javaClass.getMethod("getCurrentTunedInfos")
+            val method = cachedMethod(tv.javaClass, "getCurrentTunedInfos") ?: return emptySet()
             val list = method.invoke(tv) as? List<*> ?: return emptySet()
             list.mapNotNull { info ->
-                val read = info?.javaClass?.methods?.firstOrNull { it.name == "getInputId" && it.parameterCount == 0 }
-                read?.invoke(info) as? String
+                val target = info ?: return@mapNotNull null
+                val read = cachedMethod(target.javaClass, "getInputId")
+                read?.invoke(target) as? String
             }.toSet()
         } catch (_: Throwable) {
             emptySet()
@@ -144,8 +147,10 @@ class InputSwitcher(private val context: Context) {
     private fun devicePort(info: TvInputInfo): Int? {
         if (android.os.Build.VERSION.SDK_INT < 28) return null
         return runCatching {
-            val hdmi = info.javaClass.getMethod("getHdmiDeviceInfo").invoke(info) ?: return null
-            hdmi.javaClass.getMethod("getPortId").invoke(hdmi) as? Int
+            val getHdmi = cachedMethod(info.javaClass, "getHdmiDeviceInfo") ?: return null
+            val hdmi = getHdmi.invoke(info) ?: return null
+            val getPort = cachedMethod(hdmi.javaClass, "getPortId") ?: return null
+            getPort.invoke(hdmi) as? Int
         }.getOrNull()
     }
 
@@ -199,5 +204,21 @@ class InputSwitcher(private val context: Context) {
 
     companion object {
         private const val TAG = "CleanLaunch"
+        private val methodCache = ConcurrentHashMap<Pair<Class<*>, String>, Method>()
+        private val missingMethods = ConcurrentHashMap.newKeySet<Pair<Class<*>, String>>()
+
+        private fun cachedMethod(type: Class<*>, name: String): Method? {
+            val key = type to name
+            methodCache[key]?.let { return it }
+            if (key in missingMethods) return null
+            val found = runCatching { type.getMethod(name) }.getOrNull()
+                ?: type.methods.firstOrNull { it.name == name && it.parameterCount == 0 }
+            if (found != null) {
+                methodCache.putIfAbsent(key, found)
+                return found
+            }
+            missingMethods.add(key)
+            return null
+        }
     }
 }

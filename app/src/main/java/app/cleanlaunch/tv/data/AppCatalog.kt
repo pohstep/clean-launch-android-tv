@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.media.tv.TvInputManager
 import app.cleanlaunch.tv.theme.MarkDef
+import java.lang.reflect.Method
 
 data class HomeApp(
     val id: String,
@@ -21,6 +22,18 @@ data class HomeApp(
 data class InstalledApp(val packageName: String, val label: String)
 
 object AppCatalog {
+    data class ScannedApp(val packageName: String, val label: String)
+
+    data class ScanSnapshot(val apps: List<ScannedApp>)
+
+    private val sonyMethodLock = Any()
+
+    @Volatile
+    private var sonyMethodChecked = false
+
+    @Volatile
+    private var sonyMethod: Method? = null
+
     private val preferred = listOf(
         "com.android.tv.settings",
         "com.android.settings",
@@ -38,16 +51,7 @@ object AppCatalog {
         return marks.firstOrNull { pkg in it.packages }?.id ?: id
     }
 
-    /** Installed launchable apps only. One italic row per package. Pins, then last opened, then the rest. */
-    fun assemble(
-        context: Context,
-        marks: List<MarkDef>,
-        hidden: Set<String>,
-        pins: List<String>,
-        recent: List<String>,
-        names: Map<String, String> = emptyMap(),
-        shelfOrder: List<String> = emptyList(),
-    ): List<HomeApp> {
+    fun scan(context: Context): ScanSnapshot {
         val blocked = inputPackages(context)
         val installed = LinkedHashMap<String, String>()
         for (resolve in launchables(context)) {
@@ -57,8 +61,32 @@ object AppCatalog {
             if (isTvInput(pkg, label, blocked)) continue
             installed[pkg] = label
         }
+        return ScanSnapshot(installed.map { (pkg, label) -> ScannedApp(pkg, label) })
+    }
+
+    fun assemble(
+        context: Context,
+        marks: List<MarkDef>,
+        hidden: Set<String>,
+        pins: List<String>,
+        recent: List<String>,
+        names: Map<String, String> = emptyMap(),
+        shelfOrder: List<String> = emptyList(),
+    ): List<HomeApp> {
+        return assemble(scan(context), marks, hidden, pins, recent, names, shelfOrder)
+    }
+
+    fun assemble(
+        snapshot: ScanSnapshot,
+        marks: List<MarkDef>,
+        hidden: Set<String>,
+        pins: List<String>,
+        recent: List<String>,
+        names: Map<String, String> = emptyMap(),
+        shelfOrder: List<String> = emptyList(),
+    ): List<HomeApp> {
         val hiddenIds = hidden.map { canonical(it, marks) }.toSet()
-        val rows = installed.map { (pkg, label) ->
+        val rows = snapshot.apps.map { (pkg, label) ->
             val mark = marks.firstOrNull { pkg in it.packages }
             val id = mark?.id ?: "pkg:$pkg"
             HomeApp(
@@ -72,8 +100,6 @@ object AppCatalog {
             )
         }.distinctBy { it.id }.filter { canonical(it.id, marks) !in hiddenIds }
         val byId = rows.associateBy { it.id }
-        // The X shortcut is not an installed package. Resolve a pinned one in pin
-        // order here; an unpinned one stays where SiteShortcuts.place inserts it.
         val pinLookup = byId.toMutableMap()
         SiteShortcuts.row(names, pinned = false)?.takeIf { it.id !in hiddenIds }?.let { shortcut ->
             pinLookup.putIfAbsent(shortcut.id, shortcut)
@@ -102,7 +128,6 @@ object AppCatalog {
         )
     }
 
-    /** When two rows share a label, keep the system title and add the package's last part. */
     fun disambiguate(rows: List<HomeApp>): List<HomeApp> {
         val counts = rows.groupingBy { it.label }.eachCount()
         return rows.map { row ->
@@ -121,20 +146,25 @@ object AppCatalog {
         order: List<String>,
         names: Map<String, String> = emptyMap(),
     ): List<HomeApp> {
-        val installed = installedPackages(context)
-        val blocked = inputPackages(context)
+        return resolve(scan(context), marks, order, names)
+    }
+
+    fun resolve(
+        snapshot: ScanSnapshot,
+        marks: List<MarkDef>,
+        order: List<String>,
+        names: Map<String, String> = emptyMap(),
+    ): List<HomeApp> {
+        val byPackage = snapshot.apps.associate { it.packageName to it.label }
         return order.mapNotNull { id ->
             val mark = marks.firstOrNull { it.id == id }
             if (mark != null) {
-                val pkg = mark.packages.firstOrNull { it in installed } ?: return@mapNotNull null
-                val label = labelOf(context, pkg) ?: mark.label
-                if (isTvInput(pkg, label, blocked)) return@mapNotNull null
+                val pkg = mark.packages.firstOrNull { it in byPackage } ?: return@mapNotNull null
+                val label = byPackage[pkg] ?: mark.label
                 HomeApp(id = mark.id, label = displayName(mark.id, pkg, label, mark, names), wordmark = true, packageName = pkg)
             } else if (id.startsWith("pkg:")) {
                 val pkg = id.removePrefix("pkg:")
-                if (pkg !in installed) return@mapNotNull null
-                val label = labelOf(context, pkg) ?: return@mapNotNull null
-                if (isTvInput(pkg, label, blocked)) return@mapNotNull null
+                val label = byPackage[pkg] ?: return@mapNotNull null
                 HomeApp(id = id, label = displayName(id, pkg, label, null, names), wordmark = true, packageName = pkg)
             } else {
                 null
@@ -151,7 +181,15 @@ object AppCatalog {
         return resolve(context, marks, hidden.toList(), names)
     }
 
-    /** Custom rename, then a designed mark, then the English alias, then the system label. */
+    fun hiddenApps(
+        snapshot: ScanSnapshot,
+        marks: List<MarkDef>,
+        hidden: Set<String>,
+        names: Map<String, String> = emptyMap(),
+    ): List<HomeApp> {
+        return resolve(snapshot, marks, hidden.toList(), names)
+    }
+
     fun displayName(
         id: String,
         packageName: String,
@@ -165,12 +203,12 @@ object AppCatalog {
     }
 
     fun installedApps(context: Context): List<InstalledApp> {
-        val blocked = inputPackages(context)
-        return launchables(context).map { resolve ->
-            val pkg = resolve.activityInfo.packageName
-            InstalledApp(pkg, resolve.loadLabel(context.packageManager)?.toString() ?: pkg)
-        }.distinctBy { it.packageName }
-            .filter { it.packageName != context.packageName && !isTvInput(it.packageName, it.label, blocked) }
+        return installedApps(scan(context))
+    }
+
+    fun installedApps(snapshot: ScanSnapshot): List<InstalledApp> {
+        return snapshot.apps
+            .map { InstalledApp(it.packageName, it.label) }
             .sortedBy { it.label.lowercase() }
     }
 
@@ -198,15 +236,6 @@ object AppCatalog {
             ?: manager.getLaunchIntentForPackage(packageName)
     }
 
-    private fun labelOf(context: Context, packageName: String): String? {
-        return try {
-            val info = context.packageManager.getApplicationInfo(packageName, 0)
-            context.packageManager.getApplicationLabel(info)?.toString()
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
     @Suppress("DEPRECATION")
     private fun launchables(context: Context): List<ResolveInfo> {
         val sony = sonyApplicationList(context)
@@ -217,14 +246,24 @@ object AppCatalog {
         return manager.queryIntentActivities(leanback, 0) + manager.queryIntentActivities(launcher, 0)
     }
 
-    /** Optional Sony list. Other televisions keep the PackageManager queries. */
     private fun sonyApplicationList(context: Context): List<ResolveInfo> {
         val manager = context.packageManager
-        val method = manager.javaClass.methods.firstOrNull {
-            it.name == "getApplicationList" && it.parameterTypes.isEmpty()
-        } ?: return emptyList()
+        val method = cachedSonyMethod(manager) ?: return emptyList()
         val raw = runCatching { method.invoke(manager) }.getOrNull() ?: return emptyList()
         return (raw as? List<*>)?.filterIsInstance<ResolveInfo>().orEmpty()
+    }
+
+    private fun cachedSonyMethod(manager: PackageManager): Method? {
+        if (sonyMethodChecked) return sonyMethod
+        synchronized(sonyMethodLock) {
+            if (!sonyMethodChecked) {
+                sonyMethod = manager.javaClass.methods.firstOrNull {
+                    it.name == "getApplicationList" && it.parameterTypes.isEmpty()
+                }
+                sonyMethodChecked = true
+            }
+            return sonyMethod
+        }
     }
 
     private fun installedPackages(context: Context): Set<String> {

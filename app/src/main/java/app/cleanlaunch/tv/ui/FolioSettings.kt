@@ -180,7 +180,7 @@ private fun MenuRow(
             }, { model.enterSettingsPanel() }, toUp = toUp, toDown = toDown, enabled = enabled),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (focused || selected) PencilTick(scheme, Modifier.height(40.tvDp())) else Spacer(Modifier.width(6.tvDp()))
+        if (focused || selected) PencilTick(scheme, Modifier.height(40.tvDp())) else Spacer(Modifier.width(8.tvDp()))
         Spacer(Modifier.width(16.tvDp()))
         BasicText(
             english,
@@ -528,7 +528,7 @@ private fun SettingRow(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (focused && !open) PencilTick(scheme, Modifier.height(36.tvDp())) else Spacer(Modifier.width(6.tvDp()))
+            if (focused && !open) PencilTick(scheme, Modifier.height(36.tvDp())) else Spacer(Modifier.width(8.tvDp()))
             Spacer(Modifier.width(16.tvDp()))
             BasicText(
                 title,

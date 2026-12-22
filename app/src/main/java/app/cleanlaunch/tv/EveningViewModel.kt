@@ -1,6 +1,9 @@
 package app.cleanlaunch.tv
 
 import android.app.Application
+import android.app.UiModeManager
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
@@ -17,6 +20,9 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.cleanlaunch.tv.data.AppCatalog
+import app.cleanlaunch.tv.data.AppRefreshCoordinator
+import app.cleanlaunch.tv.data.AppRefreshResult
+import app.cleanlaunch.tv.data.AppUserPrefs
 import app.cleanlaunch.tv.data.ClausePref
 import app.cleanlaunch.tv.data.EveningStore
 import app.cleanlaunch.tv.data.ExampleSources
@@ -195,6 +201,15 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
     private var lastIndexJson: String? = null
     private val indexGeneration = AtomicInteger()
     private val indexLock = Any()
+    private val appRefresh = AppRefreshCoordinator()
+    private val tickGate = ForegroundTickGate(initialForeground = true)
+    private var inputRefreshGeneration = 0L
+    private val isTelevision: Boolean by lazy {
+        val context = getApplication<Application>()
+        val uiMode = context.getSystemService(UiModeManager::class.java)?.currentModeType
+        uiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }
 
     private val nowPlayingSource = NowPlayingSource(app) { info -> onNowPlaying(info) }
 
@@ -219,7 +234,7 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             while (isActive) {
                 delay(1000)
-                tick()
+                if (tickGate.shouldTick()) tick()
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -327,6 +342,11 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
         if (state.foreground == on) return
         state = state.copy(foreground = on)
         publish()
+        val catchUp = tickGate.onForegroundChanged(on)
+        if (catchUp) {
+            if (on) noteInput()
+            tick()
+        }
     }
 
     fun onKeyWhileDimmed(): Boolean {
@@ -920,7 +940,7 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
         store.setPins(pins)
         Log.i(TAG, if (wasPinned) "Unpin $id" else "Pin $id")
         state = state.copy(menuAppId = null, focusHoldId = id)
-        refreshApps()
+        applyAppMutation()
     }
 
     fun releaseFocusHold() {
@@ -958,7 +978,7 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
             store.setShelfOrder(order)
             Log.i(TAG, "Reorder shelf $id $direction")
         }
-        refreshApps()
+        applyAppMutation()
     }
 
     private fun shift(list: MutableList<String>, id: String, direction: Int) {
@@ -977,7 +997,7 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
         if (store.lastAppId == id) store.lastAppId = null
         Log.i(TAG, "Hide $id")
         state = state.copy(menuAppId = null, focusHoldId = id)
-        refreshApps()
+        applyAppMutation()
     }
 
     fun restore(id: String) {
@@ -986,7 +1006,7 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
         val order = store.appOrder()
         if (id !in order) store.setAppOrder(order + id)
         state = state.copy(menuAppId = null, focusHoldId = id)
-        refreshApps()
+        applyAppMutation()
     }
 
     fun addInstalled(packageName: String) {
@@ -1026,7 +1046,7 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAppName(id: String, value: String) {
         store.setAppName(id, value.trim())
-        refreshApps()
+        applyAppMutation()
     }
 
     fun onVolumeHint() {
@@ -1070,41 +1090,77 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshInputs() {
-        val next = switcher.slots(state.showAv, state.showTuner, store.inputNames(), store.hiddenInputs())
-        if (next == state.sources) return
-        state = state.copy(sources = next)
-        publish()
+        val generation = ++inputRefreshGeneration
+        val showAv = state.showAv
+        val showTuner = state.showTuner
+        val names = store.inputNames()
+        val hidden = store.hiddenInputs()
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = switcher.slots(showAv, showTuner, names, hidden)
+            withContext(Dispatchers.Main) {
+                if (generation != inputRefreshGeneration) return@withContext
+                if (next == state.sources) return@withContext
+                state = state.copy(sources = next)
+                publish()
+            }
+        }
     }
 
     fun refreshApps() {
         val context = getApplication<Application>()
-        val installed = AppCatalog.installedApps(context)
-        store.touchSeen(installed.map { it.packageName }.toSet())
-        if (!store.shelfSeeded) {
-            if (store.pins().isEmpty()) {
-                val packages = installed.map { it.packageName }.toSet()
-                val seeded = Shelf.defaultPinIds(packages) { pkg -> AppCatalog.idFor(pkg, design.marks) }
-                if (seeded.isNotEmpty()) store.setPins(seeded)
+        val generation = appRefresh.beginRefresh()
+        viewModelScope.launch(Dispatchers.IO) {
+            val snapshot = AppCatalog.scan(context)
+            withContext(Dispatchers.Main) {
+                val result = appRefresh.applyScan(
+                    generation = generation,
+                    snapshot = snapshot,
+                    marks = design.marks,
+                    prefs = currentAppPrefs(),
+                    debugFocus = state.debugFocus,
+                ) ?: return@withContext
+                applyAppResult(result, touchSeen = true)
             }
-            store.shelfSeeded = true
         }
-        val hidden = store.hidden()
-        val names = store.names()
-        val apps = AppCatalog.assemble(
-            context,
-            design.marks,
-            hidden,
-            store.pins(),
-            store.recent(),
-            names,
-            store.shelfOrder(),
+    }
+
+    private fun applyAppMutation() {
+        val result = appRefresh.recomputeFromLastScan(
+            marks = design.marks,
+            prefs = currentAppPrefs(),
+            debugFocus = state.debugFocus,
         )
-        val hiddenApps = AppCatalog.hiddenApps(context, design.marks, hidden, names)
-        val home = when {
-            state.debugFocus == "netflix" && apps.any { it.id == "netflix" } -> "netflix"
-            else -> store.lastAppId?.takeIf { id -> apps.any { it.id == id } } ?: apps.firstOrNull()?.id
+        if (result != null) {
+            applyAppResult(result, touchSeen = false)
+        } else {
+            refreshApps()
         }
-        state = state.copy(apps = apps, hidden = hiddenApps, installed = installed, homeAppId = home)
+    }
+
+    private fun currentAppPrefs(): AppUserPrefs {
+        return AppUserPrefs(
+            shelfSeeded = store.shelfSeeded,
+            hidden = store.hidden(),
+            pins = store.pins(),
+            recent = store.recent(),
+            names = store.names(),
+            shelfOrder = store.shelfOrder(),
+            lastAppId = store.lastAppId,
+        )
+    }
+
+    private fun applyAppResult(result: AppRefreshResult, touchSeen: Boolean) {
+        if (touchSeen) {
+            store.touchSeen(result.installed.map { it.packageName }.toSet())
+        }
+        result.seededPins?.let { store.setPins(it) }
+        if (result.markShelfSeeded) store.shelfSeeded = true
+        state = state.copy(
+            apps = result.apps,
+            hidden = result.hidden,
+            installed = result.installed,
+            homeAppId = result.homeAppId,
+        )
         publish()
         exportIndex()
     }
@@ -1547,6 +1603,7 @@ class EveningViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Null when the device does not report a battery, which is a television. */
     private fun readBattery(): Pair<Int, Boolean>? {
+        if (isTelevision) return null
         val context = getApplication<Application>()
         val sticky = context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
             ?: return null

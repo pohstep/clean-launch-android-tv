@@ -137,10 +137,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        model.noteInput()
         model.setForeground(true)
         model.refreshApps()
         model.refreshInputs()
-        model.noteInput()
         model.refreshSlotPhotos()
         model.refreshNowPlaying()
         if (PhotoFolder.canRead(this)) model.refreshPhotoFolder()

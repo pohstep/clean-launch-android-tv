@@ -14,7 +14,45 @@ class FolioContrastTest {
             val (ink, paper) = FolioPalette.resting(id)
             assertTrue("$id ink ${contrast(ink, paper)}", contrast(ink, paper) >= 7.0)
             assertTrue("$id muted ${contrast(FolioPalette.muted(id), paper)}", contrast(FolioPalette.muted(id), paper) >= 7.0)
+            assertEquals(0.36f, FolioPalette.hairlineAlpha(id), 0.001f)
         }
+    }
+
+    @Test
+    fun focusPlatesAndEdgesClearContrastFloors() {
+        assertEquals(1.0f, FolioPalette.highlighterAlpha("cream"), 0.001f)
+        assertEquals(0.26f, FolioPalette.highlighterAlpha("night"), 0.001f)
+        assertEquals(0.26f, FolioPalette.highlighterAlpha("harbour"), 0.001f)
+
+        val creamTextOnPlate = contrast(0x1c1a17, 0xe6b23e)
+        assertTrue("cream plate $creamTextOnPlate", creamTextOnPlate >= 7.0)
+        assertTrue("cream edge", contrast(0x6b5220, 0xf3eee3) >= 4.5)
+
+        val nightComposite = blend(0x1a1510, 0xffc46e, FolioPalette.highlighterAlpha("night"))
+        assertTrue("night plate ${contrast(0xfff6e2, nightComposite)}", contrast(0xfff6e2, nightComposite) >= 7.0)
+        assertTrue("night edge", contrast(0xffc46e, 0x1a1510) >= 4.5)
+
+        val harbourComposite = blend(0x0e1a2a, 0x86d9a8, FolioPalette.highlighterAlpha("harbour"))
+        assertTrue("harbour plate ${contrast(0xf2fbf6, harbourComposite)}", contrast(0xf2fbf6, harbourComposite) >= 7.0)
+        assertTrue("harbour edge", contrast(0x86d9a8, 0x0e1a2a) >= 4.5)
+    }
+
+    @Test
+    fun focusedSourceTileSubtitleClearsSevenToOneOnEveryPlate() {
+        val creamPlate = 0xe6b23e
+        val creamSubtitle = contrast(0x1c1a17, creamPlate)
+        assertTrue("cream focused HDMI subtitle $creamSubtitle", creamSubtitle >= 7.0)
+        assertEquals(8.93, creamSubtitle, 0.01)
+
+        val nightPlate = blend(0x1a1510, 0xffc46e, FolioPalette.highlighterAlpha("night"))
+        val nightSubtitle = contrast(0xfff6e2, nightPlate)
+        assertTrue("night focused HDMI subtitle $nightSubtitle", nightSubtitle >= 7.0)
+
+        val harbourPlate = blend(0x0e1a2a, 0x86d9a8, FolioPalette.highlighterAlpha("harbour"))
+        val harbourSubtitle = contrast(0xf2fbf6, harbourPlate)
+        assertTrue("harbour focused HDMI subtitle $harbourSubtitle", harbourSubtitle >= 7.0)
+
+        assertTrue("old cream muted subtitle " + contrast(0x524f4a, creamPlate), contrast(0x524f4a, creamPlate) < 4.5)
     }
 
     @Test
@@ -56,6 +94,15 @@ class FolioContrastTest {
         assertTrue(FolioPalette.wave("harbour").lightGlyphs)
         assertTrue(FolioPalette.wave("night").lightGlyphs)
         assertTrue(!FolioPalette.wave("cream").lightGlyphs)
+    }
+
+    private fun blend(bg: Int, fg: Int, alpha: Float): Int {
+        fun ch(shift: Int): Int {
+            val b = (bg shr shift) and 0xff
+            val f = (fg shr shift) and 0xff
+            return (f * alpha + b * (1f - alpha)).toInt().coerceIn(0, 255)
+        }
+        return (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 
     private fun contrast(fg: Int, bg: Int): Double {

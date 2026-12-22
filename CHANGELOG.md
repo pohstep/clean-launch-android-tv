@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3
+
+- The focused app, HDMI tile, or row now sits on a focus plate with a 3 px edge and an 8 px tick in all three themes. Paper uses a gold plate, and Night Edition and Harbour keep their 26% tint.
+- All Apps names are set at 34 px, with tighter column gaps and a narrower gutter.
+- HDMI tiles have narrower side padding and a smaller device line, so longer device names fit without being cut.
+- A focused HDMI tile shows its device line in the focus text colour.
+- Divider lines are drawn at 36% ink in every theme.
+- The app list is read in a single pass off the main thread. A pin, hide, rename, or reorder made while the list is being read is kept.
+- The one-second clock update pauses while Clean Launch is in the background and catches up on return. Returning after the idle time does not dim the page.
+- On a television the battery is no longer read.
+
 ## 1.2
 
 - A Now Playing strip sits in the header while any app has a media session playing or paused: small cover, title, artist, a thin progress line, and Previous, Play or Pause, Next on the D-pad. It uses the colours and typefaces of the active scheme. Nothing is drawn when no session is active.

@@ -314,12 +314,25 @@ class EveningStore(context: Context) {
     fun touchSeen(packages: Set<String>): Map<String, Long> {
         val map = decodeSeen().toMutableMap()
         val now = System.currentTimeMillis()
+        var changed = false
         if (!prefs.getBoolean(KEY_READY, false)) {
-            packages.forEach { map.putIfAbsent(it, 0L) }
+            packages.forEach {
+                if (!map.containsKey(it)) {
+                    map[it] = 0L
+                    changed = true
+                }
+            }
             prefs.edit().putBoolean(KEY_READY, true).apply()
         }
-        packages.forEach { map.putIfAbsent(it, now) }
-        prefs.edit().putString(KEY_SEEN, map.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+        packages.forEach {
+            if (!map.containsKey(it)) {
+                map[it] = now
+                changed = true
+            }
+        }
+        if (changed) {
+            prefs.edit().putString(KEY_SEEN, map.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+        }
         return map
     }
 
